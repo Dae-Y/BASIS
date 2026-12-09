@@ -193,24 +193,48 @@ class BilbyHelper:
         print(f'{calls} likelihood calls in {elapsed:.3f} s ({1000 * elapsed / calls:.3f} ms/call)')
         return dict(calls=calls, seconds=elapsed, ms_per_call=1000 * elapsed / calls)
 
-    def plot_results(self, result=None):
+    def plot_results(self, result=None, reference_obs=None):
         """Save corner, median-posterior image, and data/model comparison plots."""
         import matplotlib.pyplot as plt
+
         result = self.result if result is None else result
         if result is None:
             raise ValueError('Run sampling or supply a Bilby result before plotting.')
+
         parameters = self.model.params.copy()
         parameters.update({key: value for key, value in result.posterior.median().items()
                            if key in parameters})
+
         result.plot_corner()
+
         model = base.BaseModel(params=parameters, model_list=self.model.model_list,
                                dim=self.model.dim, fov=self.model.fov)
+
         prefix = Path(self.run_options['outdir']) / self.run_options['label']
-        fig, ax = plt.subplots()
-        fov = model.fov
-        ax.imshow(to_numpy(model.sky_map()), extent=[fov/2, -fov/2, -fov/2, fov/2],
-                  cmap='afmhot', interpolation='gaussian')
-        fig.savefig(f'{prefix}_image.png', dpi=200)
+
+        if reference_obs is not None:
+            # Use ehtim for astronomical coordinates and intensity units.
+            import ehtim as eh
+
+            image = eh.image.Image(
+                to_numpy(model.sky_map()),
+                model.fov * 1e-6 / (206265 * model.dim),
+                reference_obs.ra, reference_obs.dec,
+                rf=reference_obs.rf, source=reference_obs.source
+            )
+
+            fig = image.display(show=False)
+            fig.savefig(f'{prefix}_image.png', dpi=200, bbox_inches='tight')
+        else:
+            # Preserve the original plotting behaviour.
+            fig, ax = plt.subplots()
+            fov = model.fov
+            ax.imshow(to_numpy(model.sky_map()),
+                      extent=[fov/2, -fov/2, -fov/2, fov/2],
+                      cmap='afmhot', interpolation='gaussian')
+            fig.savefig(f'{prefix}_image.png', dpi=200)
+
         plt.close(fig)
+
         self.likelihood.plot_all(parameters, save_path=f'{prefix}_data_model_comparison.png')
         return parameters
